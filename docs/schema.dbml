@@ -1,0 +1,38 @@
+Table users {
+  id integer [pk, increment]
+  name varchar
+  email varchar [unique]
+  password_hash varchar
+  created_at datetime
+}
+
+Table drugs {
+  id integer [pk, increment]
+  name varchar
+  nfc_code varchar [unique]
+  strength varchar
+  instructions text
+}
+
+Table my_medications {
+  id integer [pk, increment]
+  user_id integer [ref: > users.id]
+  drug_id integer [ref: > drugs.id]
+  dose varchar
+  expiry_date date
+  active boolean
+}
+
+Table doses_taken {
+  id integer [pk, increment]
+  my_medication_id integer [ref: > my_medications.id]
+  taken_at datetime
+}
+
+Table history {
+  id integer [pk, increment]
+  user_id integer [ref: > users.id]
+  action varchar
+  drug_id integer [ref: > drugs.id]
+  created_at datetime
+}
