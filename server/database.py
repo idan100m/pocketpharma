@@ -1,6 +1,8 @@
+import os
 import sqlite3
 
-DB_PATH = "pocketpharma.db"
+# The tests set DB_PATH to use a separate, temporary database file.
+DB_PATH = os.environ.get("DB_PATH", "pocketpharma.db")
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH)
