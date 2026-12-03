@@ -24,17 +24,24 @@ def create_tables():
     CREATE TABLE IF NOT EXISTS drugs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
-        nfc_code TEXT UNIQUE,
         strength TEXT,
         instructions TEXT
+    );
+
+    -- One row per real bottle. The NFC tag is on the bottle,
+    -- so the bottle knows which drug it holds and when it expires.
+    CREATE TABLE IF NOT EXISTS bottles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nfc_code TEXT NOT NULL UNIQUE,
+        drug_id INTEGER NOT NULL REFERENCES drugs(id),
+        expiry_date TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS my_medications (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL REFERENCES users(id),
-        drug_id INTEGER NOT NULL REFERENCES drugs(id),
+        bottle_id INTEGER NOT NULL REFERENCES bottles(id),
         dose TEXT,
-        expiry_date TEXT,
         active INTEGER DEFAULT 1
     );
 
