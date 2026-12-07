@@ -27,7 +27,6 @@ class LoginData(BaseModel):
 
 class AddMedicationData(BaseModel):
     nfc_code: str
-    expiry_date: date          # FastAPI checks it looks like "2027-05-31"
     dose: str | None = None    # optional, e.g. "1 tablet"
 
 
@@ -73,21 +72,35 @@ def login(data: LoginData):
 
 # ---------- Scan a tag ----------
 
+def find_bottle(conn, nfc_code: str):
+    # The tag is on the bottle. JOIN drugs to also get the drug's name and info.
+    bottle = conn.execute(
+        """
+        SELECT b.id AS bottle_id, b.nfc_code, b.expiry_date,
+               d.id AS drug_id, d.name, d.strength, d.instructions
+        FROM bottles b
+        JOIN drugs d ON d.id = b.drug_id
+        WHERE b.nfc_code = ?
+        """,
+        (nfc_code,),
+    ).fetchone()
+    if bottle is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Unknown tag")
+    return bottle
+
 @app.get("/scan/{nfc_code}")
 def scan(nfc_code: str, user_id: int = Depends(get_current_user_id)):
     conn = get_connection()
-    drug = conn.execute("SELECT * FROM drugs WHERE nfc_code = ?", (nfc_code,)).fetchone()
-    if drug is None:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Unknown tag")
+    bottle = find_bottle(conn, nfc_code)
     mine = conn.execute(
-        "SELECT id FROM my_medications WHERE user_id = ? AND drug_id = ? AND active = 1",
-        (user_id, drug["id"]),
+        "SELECT id FROM my_medications WHERE user_id = ? AND bottle_id = ? AND active = 1",
+        (user_id, bottle["bottle_id"]),
     ).fetchone()
     conn.close()
     # my_medication_id tells the app what to offer:
     # None -> "Add to my list", a number -> "Remove from my list".
-    return {"drug": dict(drug), "my_medication_id": mine["id"] if mine else None}
+    return {"bottle": dict(bottle), "my_medication_id": mine["id"] if mine else None}
 
 
 # ---------- My medications ----------
@@ -97,12 +110,13 @@ def list_my_medications(user_id: int = Depends(get_current_user_id)):
     conn = get_connection()
     rows = conn.execute(
         """
-        SELECT m.id, m.dose, m.expiry_date, d.name, d.strength, d.instructions,
+        SELECT m.id, m.dose, b.nfc_code, b.expiry_date, d.name, d.strength, d.instructions,
                (SELECT MAX(taken_at) FROM doses_taken WHERE my_medication_id = m.id) AS last_taken
         FROM my_medications m
-        JOIN drugs d ON d.id = m.drug_id
+        JOIN bottles b ON b.id = m.bottle_id
+        JOIN drugs d ON d.id = b.drug_id
         WHERE m.user_id = ? AND m.active = 1
-        ORDER BY m.expiry_date
+        ORDER BY b.expiry_date
         """,
         (user_id,),
     ).fetchall()
@@ -112,22 +126,21 @@ def list_my_medications(user_id: int = Depends(get_current_user_id)):
 @app.post("/my-medications", status_code=201)
 def add_my_medication(data: AddMedicationData, user_id: int = Depends(get_current_user_id)):
     conn = get_connection()
-    drug = conn.execute("SELECT id FROM drugs WHERE nfc_code = ?", (data.nfc_code,)).fetchone()
-    if drug is None:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Unknown tag")
+    bottle = find_bottle(conn, data.nfc_code)
     already = conn.execute(
-        "SELECT id FROM my_medications WHERE user_id = ? AND drug_id = ? AND active = 1",
-        (user_id, drug["id"]),
+        "SELECT id FROM my_medications WHERE user_id = ? AND bottle_id = ? AND active = 1",
+        (user_id, bottle["bottle_id"]),
     ).fetchone()
     if already:
         conn.close()
-        raise HTTPException(status_code=400, detail="This drug is already in your list")
+        raise HTTPException(status_code=400, detail="This bottle is already in your list")
+    # We save only bottle_id. The expiry date stays in the bottles table,
+    # so it is stored in one place only.
     cursor = conn.execute(
-        "INSERT INTO my_medications (user_id, drug_id, dose, expiry_date) VALUES (?, ?, ?, ?)",
-        (user_id, drug["id"], data.dose, data.expiry_date.isoformat()),
+        "INSERT INTO my_medications (user_id, bottle_id, dose) VALUES (?, ?, ?)",
+        (user_id, bottle["bottle_id"], data.dose),
     )
-    add_history(conn, user_id, "added", drug["id"])
+    add_history(conn, user_id, "added", bottle["drug_id"])
     conn.commit()
     conn.close()
     return {"id": cursor.lastrowid}
@@ -135,8 +148,14 @@ def add_my_medication(data: AddMedicationData, user_id: int = Depends(get_curren
 def get_my_medication(conn, medication_id: int, user_id: int):
     # Find the medication only if it belongs to this user and is still active.
     # Another user's id gives 404, so nobody can touch someone else's list.
+    # JOIN bottles to also get drug_id, which the history needs.
     row = conn.execute(
-        "SELECT * FROM my_medications WHERE id = ? AND user_id = ? AND active = 1",
+        """
+        SELECT m.id, b.drug_id
+        FROM my_medications m
+        JOIN bottles b ON b.id = m.bottle_id
+        WHERE m.id = ? AND m.user_id = ? AND m.active = 1
+        """,
         (medication_id, user_id),
     ).fetchone()
     if row is None:

@@ -35,7 +35,7 @@ def main(page: ft.Page):
         if response.is_success:
             return True, data
         detail = data.get("detail", "Something went wrong")
-        if isinstance(detail, list):  # FastAPI validation error, e.g. a bad date
+        if isinstance(detail, list):  # FastAPI validation error
             detail = "Please check what you typed"
         return False, detail
 
@@ -119,32 +119,31 @@ def main(page: ft.Page):
             if not ok:
                 message(data)
                 return page.update()
-            drug = data["drug"]
-            result.controls.append(ft.Text(f"{drug['name']} {drug['strength'] or ''}", size=18))
-            result.controls.append(ft.Text(drug["instructions"] or ""))
+            bottle = data["bottle"]  # the drug info + this bottle's expiry date
+            result.controls.append(ft.Text(f"{bottle['name']} {bottle['strength'] or ''}", size=18))
+            result.controls.append(ft.Text(f"Expires {bottle['expiry_date']}"))
+            result.controls.append(ft.Text(bottle["instructions"] or ""))
             if data["my_medication_id"] is None:
-                expiry = ft.TextField(label="Expiry date (YYYY-MM-DD)")
                 dose = ft.TextField(label="My dose (optional)")
 
                 def do_add(e):
                     ok, msg = call("POST", "/my-medications",
-                                   {"nfc_code": drug["nfc_code"], "expiry_date": expiry.value,
-                                    "dose": dose.value or None})
+                                   {"nfc_code": bottle["nfc_code"], "dose": dose.value or None})
                     if not ok:
                         return message(msg)
-                    message(f"{drug['name']} added to your list")
+                    message(f"{bottle['name']} added to your list")
                     go_home()
 
-                result.controls += [expiry, dose, ft.Button("Add to my list", on_click=do_add)]
+                result.controls += [dose, ft.Button("Add to my list", on_click=do_add)]
             else:
                 def do_remove(e):
                     ok, msg = call("DELETE", f"/my-medications/{data['my_medication_id']}")
                     if not ok:
                         return message(msg)
-                    message(f"{drug['name']} removed from your list")
+                    message(f"{bottle['name']} removed from your list")
                     go_home()
 
-                result.controls += [ft.Text("This drug is already in your list."),
+                result.controls += [ft.Text("This bottle is already in your list."),
                                     ft.Button("Remove from my list", on_click=do_remove)]
             page.update()
 

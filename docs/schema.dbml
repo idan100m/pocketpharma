@@ -9,17 +9,22 @@ Table users {
 Table drugs {
   id integer [pk, increment]
   name varchar
-  nfc_code varchar [unique]
   strength varchar
   instructions text
+}
+
+Table bottles {
+  id integer [pk, increment]
+  nfc_code varchar [unique]
+  drug_id integer [ref: > drugs.id]
+  expiry_date date
 }
 
 Table my_medications {
   id integer [pk, increment]
   user_id integer [ref: > users.id]
-  drug_id integer [ref: > drugs.id]
+  bottle_id integer [ref: > bottles.id]
   dose varchar
-  expiry_date date
   active boolean
 }
 

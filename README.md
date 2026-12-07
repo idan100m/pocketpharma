@@ -1,7 +1,7 @@
 # PocketPharma
 
 A medication tracker, built fully in Python.
-Scan the NFC tag on a medicine bottle and the drug is added to your personal list.
+Scan the NFC tag on a medicine bottle and the drug, with that bottle's expiry date, is added to your personal list. You only type your dose.
 Then tap "I took it", see your history, and get alerts before a drug expires.
 
 **Version 1** = accounts and login, scan to add/remove a drug, "I took it", history, expiry alerts.
@@ -29,7 +29,7 @@ pip install -r requirements.txt
 cp .env.example .env
 python -c "import secrets; print(secrets.token_hex(32))"   # paste this as SECRET_KEY in .env
 
-# 2. Create the tables and add the 5 demo drugs (NFC-001 ... NFC-005)
+# 2. Create the tables and add 5 demo drugs and their bottles (NFC-001 ... NFC-005)
 python -m server.seed
 
 # 3. Start the server (keep this terminal open)
@@ -40,6 +40,9 @@ python app/main.py
 ```
 
 The server's interactive docs are at http://127.0.0.1:8000/docs.
+
+**Starting over:** if the tables changed, delete the database file and seed again:
+`rm pocketpharma.db && python -m server.seed`
 
 ## Run the tests
 
@@ -53,9 +56,9 @@ python -m pytest
 |---|---|---|---|
 | POST | `/signup` | no | Create an account |
 | POST | `/login` | no | Check email + password, return a token |
-| GET | `/scan/{nfc_code}` | yes | Find the drug for a tag, and say if it is in my list |
+| GET | `/scan/{nfc_code}` | yes | Find the bottle for a tag (drug + expiry date), and say if it is in my list |
 | GET | `/my-medications` | yes | My active drugs, with last time taken |
-| POST | `/my-medications` | yes | Add a scanned drug (with expiry date) to my list |
+| POST | `/my-medications` | yes | Add a scanned bottle to my list (I only send my dose) |
 | DELETE | `/my-medications/{id}` | yes | Remove a drug from my list |
 | POST | `/my-medications/{id}/take` | yes | "I took it" |
 | GET | `/history` | yes | Everything I did, newest first |
