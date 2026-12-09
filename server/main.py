@@ -1,6 +1,6 @@
-import sqlite3
 from datetime import date
 
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
@@ -34,7 +34,7 @@ class AddMedicationData(BaseModel):
 
 def add_history(conn, user_id: int, action: str, drug_id: int):
     conn.execute(
-        "INSERT INTO history (user_id, action, drug_id) VALUES (?, ?, ?)",
+        "INSERT INTO history (user_id, action, drug_id) VALUES (%s, %s, %s)",
         (user_id, action, drug_id),
     )
 
@@ -46,11 +46,11 @@ def signup(data: SignupData):
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
+            "INSERT INTO users (name, email, password_hash) VALUES (%s, %s, %s)",
             (data.name, data.email, hash_password(data.password)),
         )
         conn.commit()
-    except sqlite3.IntegrityError:
+    except psycopg.errors.UniqueViolation:
         raise HTTPException(status_code=400, detail="Email already registered")
     finally:
         conn.close()
@@ -60,7 +60,7 @@ def signup(data: SignupData):
 def login(data: LoginData):
     conn = get_connection()
     user = conn.execute(
-        "SELECT id, name, password_hash FROM users WHERE email = ?", (data.email,)
+        "SELECT id, name, password_hash FROM users WHERE email = %s", (data.email,)
     ).fetchone()
     conn.close()
     # Same message for "no such email" and "wrong password",
@@ -80,7 +80,7 @@ def find_bottle(conn, nfc_code: str):
                d.id AS drug_id, d.name, d.strength, d.instructions
         FROM bottles b
         JOIN drugs d ON d.id = b.drug_id
-        WHERE b.nfc_code = ?
+        WHERE b.nfc_code = %s
         """,
         (nfc_code,),
     ).fetchone()
@@ -94,7 +94,7 @@ def scan(nfc_code: str, user_id: int = Depends(get_current_user_id)):
     conn = get_connection()
     bottle = find_bottle(conn, nfc_code)
     mine = conn.execute(
-        "SELECT id FROM my_medications WHERE user_id = ? AND bottle_id = ? AND active = 1",
+        "SELECT id FROM my_medications WHERE user_id = %s AND bottle_id = %s AND active = 1",
         (user_id, bottle["bottle_id"]),
     ).fetchone()
     conn.close()
@@ -115,7 +115,7 @@ def list_my_medications(user_id: int = Depends(get_current_user_id)):
         FROM my_medications m
         JOIN bottles b ON b.id = m.bottle_id
         JOIN drugs d ON d.id = b.drug_id
-        WHERE m.user_id = ? AND m.active = 1
+        WHERE m.user_id = %s AND m.active = 1
         ORDER BY b.expiry_date
         """,
         (user_id,),
@@ -128,7 +128,7 @@ def add_my_medication(data: AddMedicationData, user_id: int = Depends(get_curren
     conn = get_connection()
     bottle = find_bottle(conn, data.nfc_code)
     already = conn.execute(
-        "SELECT id FROM my_medications WHERE user_id = ? AND bottle_id = ? AND active = 1",
+        "SELECT id FROM my_medications WHERE user_id = %s AND bottle_id = %s AND active = 1",
         (user_id, bottle["bottle_id"]),
     ).fetchone()
     if already:
@@ -136,14 +136,15 @@ def add_my_medication(data: AddMedicationData, user_id: int = Depends(get_curren
         raise HTTPException(status_code=400, detail="This bottle is already in your list")
     # We save only bottle_id. The expiry date stays in the bottles table,
     # so it is stored in one place only.
-    cursor = conn.execute(
-        "INSERT INTO my_medications (user_id, bottle_id, dose) VALUES (?, ?, ?)",
+    # RETURNING id gives back the id Postgres made for the new row.
+    new = conn.execute(
+        "INSERT INTO my_medications (user_id, bottle_id, dose) VALUES (%s, %s, %s) RETURNING id",
         (user_id, bottle["bottle_id"], data.dose),
-    )
+    ).fetchone()
     add_history(conn, user_id, "added", bottle["drug_id"])
     conn.commit()
     conn.close()
-    return {"id": cursor.lastrowid}
+    return {"id": new["id"]}
 
 def get_my_medication(conn, medication_id: int, user_id: int):
     # Find the medication only if it belongs to this user and is still active.
@@ -154,7 +155,7 @@ def get_my_medication(conn, medication_id: int, user_id: int):
         SELECT m.id, b.drug_id
         FROM my_medications m
         JOIN bottles b ON b.id = m.bottle_id
-        WHERE m.id = ? AND m.user_id = ? AND m.active = 1
+        WHERE m.id = %s AND m.user_id = %s AND m.active = 1
         """,
         (medication_id, user_id),
     ).fetchone()
@@ -168,7 +169,7 @@ def remove_my_medication(medication_id: int, user_id: int = Depends(get_current_
     conn = get_connection()
     med = get_my_medication(conn, medication_id, user_id)
     # "Soft delete": we only mark it inactive, so its doses and history stay.
-    conn.execute("UPDATE my_medications SET active = 0 WHERE id = ?", (medication_id,))
+    conn.execute("UPDATE my_medications SET active = 0 WHERE id = %s", (medication_id,))
     add_history(conn, user_id, "removed", med["drug_id"])
     conn.commit()
     conn.close()
@@ -178,7 +179,7 @@ def remove_my_medication(medication_id: int, user_id: int = Depends(get_current_
 def take_dose(medication_id: int, user_id: int = Depends(get_current_user_id)):
     conn = get_connection()
     med = get_my_medication(conn, medication_id, user_id)
-    conn.execute("INSERT INTO doses_taken (my_medication_id) VALUES (?)", (medication_id,))
+    conn.execute("INSERT INTO doses_taken (my_medication_id) VALUES (%s)", (medication_id,))
     add_history(conn, user_id, "took", med["drug_id"])
     conn.commit()
     conn.close()
@@ -195,7 +196,7 @@ def get_history(user_id: int = Depends(get_current_user_id)):
         SELECT h.action, h.created_at, d.name AS drug_name
         FROM history h
         LEFT JOIN drugs d ON d.id = h.drug_id
-        WHERE h.user_id = ?
+        WHERE h.user_id = %s
         ORDER BY h.id DESC
         """,
         (user_id,),
@@ -211,7 +212,8 @@ def expiry_alerts(user_id: int = Depends(get_current_user_id)):
     rows = list_my_medications(user_id)
     alerts = []
     for med in rows:
-        days_left = (date.fromisoformat(med["expiry_date"]) - date.today()).days
+        # expiry_date is already a date (Postgres DATE), so we can subtract directly.
+        days_left = (med["expiry_date"] - date.today()).days
         if days_left <= EXPIRY_ALERT_DAYS:
             alerts.append({
                 "id": med["id"],
