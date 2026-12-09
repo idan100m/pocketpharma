@@ -1,36 +1,47 @@
+import json
 from datetime import date
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
+from server.cache import CACHE_SECONDS, get_redis
 from server.database import get_connection, create_tables
-from server.security import create_token, get_current_user_id, hash_password, verify_password
+from server.security import (
+    create_token,
+    get_current_user_id,
+    hash_password,
+    verify_password,
+)
 
 # A drug shows an expiry alert when it expires within this many days.
 EXPIRY_ALERT_DAYS = 30
 
 app = FastAPI(title="PocketPharma")
 create_tables()
-
+redis_client = get_redis()
 
 # ---------- Data the app sends to the server ----------
+
 
 class SignupData(BaseModel):
     name: str
     email: str
     password: str
 
+
 class LoginData(BaseModel):
     email: str
     password: str
 
+
 class AddMedicationData(BaseModel):
     nfc_code: str
-    dose: str | None = None    # optional, e.g. "1 tablet"
+    dose: str | None = None  # optional, e.g. "1 tablet"
 
 
 # ---------- Small helper ----------
+
 
 def add_history(conn, user_id: int, action: str, drug_id: int):
     conn.execute(
@@ -40,6 +51,7 @@ def add_history(conn, user_id: int, action: str, drug_id: int):
 
 
 # ---------- Accounts ----------
+
 
 @app.post("/signup", status_code=201)
 def signup(data: SignupData):
@@ -56,6 +68,7 @@ def signup(data: SignupData):
         conn.close()
     return {"message": "User created"}
 
+
 @app.post("/login")
 def login(data: LoginData):
     conn = get_connection()
@@ -67,12 +80,23 @@ def login(data: LoginData):
     # so nobody can find out which emails are registered.
     if user is None or not verify_password(data.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Wrong email or password")
-    return {"access_token": create_token(user["id"]), "token_type": "bearer", "name": user["name"]}
+    return {
+        "access_token": create_token(user["id"]),
+        "token_type": "bearer",
+        "name": user["name"],
+    }
 
 
 # ---------- Scan a tag ----------
 
+
 def find_bottle(conn, nfc_code: str):
+    # First look in Redis. It keeps data in memory, so it answers faster than Postgres.
+    key = f"bottle:{nfc_code}"
+    cached = redis_client.get(key)
+    if cached is not None:
+        return json.loads(cached)
+    # Not in Redis yet: ask Postgres.
     # The tag is on the bottle. JOIN drugs to also get the drug's name and info.
     bottle = conn.execute(
         """
@@ -87,7 +111,12 @@ def find_bottle(conn, nfc_code: str):
     if bottle is None:
         conn.close()
         raise HTTPException(status_code=404, detail="Unknown tag")
+
+    # Save it in Redis for next time. JSON has no date type,
+    # so default=str turns the expiry date into text.
+    redis_client.set(key, json.dumps(bottle, default=str), ex=CACHE_SECONDS)
     return bottle
+
 
 @app.get("/scan/{nfc_code}")
 def scan(nfc_code: str, user_id: int = Depends(get_current_user_id)):
@@ -104,6 +133,7 @@ def scan(nfc_code: str, user_id: int = Depends(get_current_user_id)):
 
 
 # ---------- My medications ----------
+
 
 @app.get("/my-medications")
 def list_my_medications(user_id: int = Depends(get_current_user_id)):
@@ -123,8 +153,11 @@ def list_my_medications(user_id: int = Depends(get_current_user_id)):
     conn.close()
     return [dict(row) for row in rows]
 
+
 @app.post("/my-medications", status_code=201)
-def add_my_medication(data: AddMedicationData, user_id: int = Depends(get_current_user_id)):
+def add_my_medication(
+    data: AddMedicationData, user_id: int = Depends(get_current_user_id)
+):
     conn = get_connection()
     bottle = find_bottle(conn, data.nfc_code)
     already = conn.execute(
@@ -133,7 +166,9 @@ def add_my_medication(data: AddMedicationData, user_id: int = Depends(get_curren
     ).fetchone()
     if already:
         conn.close()
-        raise HTTPException(status_code=400, detail="This bottle is already in your list")
+        raise HTTPException(
+            status_code=400, detail="This bottle is already in your list"
+        )
     # We save only bottle_id. The expiry date stays in the bottles table,
     # so it is stored in one place only.
     # RETURNING id gives back the id Postgres made for the new row.
@@ -145,6 +180,7 @@ def add_my_medication(data: AddMedicationData, user_id: int = Depends(get_curren
     conn.commit()
     conn.close()
     return {"id": new["id"]}
+
 
 def get_my_medication(conn, medication_id: int, user_id: int):
     # Find the medication only if it belongs to this user and is still active.
@@ -164,8 +200,11 @@ def get_my_medication(conn, medication_id: int, user_id: int):
         raise HTTPException(status_code=404, detail="Medication not found")
     return row
 
+
 @app.delete("/my-medications/{medication_id}")
-def remove_my_medication(medication_id: int, user_id: int = Depends(get_current_user_id)):
+def remove_my_medication(
+    medication_id: int, user_id: int = Depends(get_current_user_id)
+):
     conn = get_connection()
     med = get_my_medication(conn, medication_id, user_id)
     # "Soft delete": we only mark it inactive, so its doses and history stay.
@@ -175,11 +214,14 @@ def remove_my_medication(medication_id: int, user_id: int = Depends(get_current_
     conn.close()
     return {"message": "Removed"}
 
+
 @app.post("/my-medications/{medication_id}/take", status_code=201)
 def take_dose(medication_id: int, user_id: int = Depends(get_current_user_id)):
     conn = get_connection()
     med = get_my_medication(conn, medication_id, user_id)
-    conn.execute("INSERT INTO doses_taken (my_medication_id) VALUES (%s)", (medication_id,))
+    conn.execute(
+        "INSERT INTO doses_taken (my_medication_id) VALUES (%s)", (medication_id,)
+    )
     add_history(conn, user_id, "took", med["drug_id"])
     conn.commit()
     conn.close()
@@ -187,6 +229,7 @@ def take_dose(medication_id: int, user_id: int = Depends(get_current_user_id)):
 
 
 # ---------- History ----------
+
 
 @app.get("/history")
 def get_history(user_id: int = Depends(get_current_user_id)):
@@ -207,6 +250,7 @@ def get_history(user_id: int = Depends(get_current_user_id)):
 
 # ---------- Expiry alerts ----------
 
+
 @app.get("/alerts/expiry")
 def expiry_alerts(user_id: int = Depends(get_current_user_id)):
     rows = list_my_medications(user_id)
@@ -215,11 +259,13 @@ def expiry_alerts(user_id: int = Depends(get_current_user_id)):
         # expiry_date is already a date (Postgres DATE), so we can subtract directly.
         days_left = (med["expiry_date"] - date.today()).days
         if days_left <= EXPIRY_ALERT_DAYS:
-            alerts.append({
-                "id": med["id"],
-                "name": med["name"],
-                "expiry_date": med["expiry_date"],
-                "days_left": days_left,          # negative = already expired
-                "expired": days_left < 0,
-            })
+            alerts.append(
+                {
+                    "id": med["id"],
+                    "name": med["name"],
+                    "expiry_date": med["expiry_date"],
+                    "days_left": days_left,  # negative = already expired
+                    "expired": days_left < 0,
+                }
+            )
     return alerts

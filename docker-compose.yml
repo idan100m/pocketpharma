@@ -15,5 +15,17 @@ services:
     ports:
       - "127.0.0.1:6379:6379"
 
+  api:
+    build: .
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - postgres
+      - redis
+
 volumes:
   pgdata:
