@@ -14,5 +14,7 @@ def get_redis():
     return redis.Redis(
         host=os.environ.get("REDIS_HOST", "localhost"),
         port=int(os.environ.get("REDIS_PORT", "6379")),
+        # Redis has 16 small databases (0-15). The app uses 0, the tests use 1.
+        db=int(os.environ.get("REDIS_DB", "0")),
         decode_responses=True,
     )

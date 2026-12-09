@@ -17,6 +17,7 @@ services:
 
   api:
     build: .
+    restart: on-failure
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
