@@ -13,40 +13,43 @@ Then tap "I took it", see your history, and get alerts before a drug expires.
 
 ## Built with
 
-- **FastAPI** server with **plain SQL** (Python's built-in `sqlite3`, no ORM)
+- **FastAPI** server with **plain SQL** on **PostgreSQL** (`psycopg` 3, no ORM)
+- **Redis** cache for the scan lookup (kept 24 hours)
+- **Docker Compose** runs Postgres, Redis and the API together
 - Passwords hashed with **Argon2** (`pwdlib`), login with **JWT** tokens (`pyjwt`)
 - **Flet** app (Python UI) that talks to the server with `httpx`
 - Tests with **pytest**
 
 ## How to run it
 
+You need Docker and Python.
+
 ```bash
+# 1. Make your settings file and fill in SECRET_KEY and POSTGRES_PASSWORD
+cp .env.example .env
+python -c "import secrets; print(secrets.token_hex(32))"   # paste this as SECRET_KEY
+
+# 2. Start Postgres, Redis and the API
+docker compose up -d --build
+
+# 3. Add 5 demo drugs and their bottles (NFC-001 ... NFC-005)
+docker compose exec api python -m server.seed
+
+# 4. Start the app
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-
-# 1. Make your settings file and put a real secret in it
-cp .env.example .env
-python -c "import secrets; print(secrets.token_hex(32))"   # paste this as SECRET_KEY in .env
-
-# 2. Create the tables and add 5 demo drugs and their bottles (NFC-001 ... NFC-005)
-python -m server.seed
-
-# 3. Start the server (keep this terminal open)
-uvicorn server.main:app --reload
-
-# 4. In a second terminal (with the venv active), start the app
 python app/main.py
 ```
 
 The server's interactive docs are at http://127.0.0.1:8000/docs.
 
-**Starting over:** if the tables changed, delete the database file and seed again:
-`rm pocketpharma.db && python -m server.seed`
+**Starting over:** `docker compose down -v` deletes all the data. Then repeat steps 2 and 3.
 
 ## Run the tests
 
 ```bash
+docker compose exec postgres createdb -U pocketpharma pocketpharma_test   # once
 python -m pytest
 ```
 
