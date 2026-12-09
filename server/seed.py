@@ -27,17 +27,18 @@ def seed():
     for name, strength, instructions in DRUGS:
         # Only add the drug if a drug with this name is not there yet,
         # so running the script twice does not make duplicates.
-        if conn.execute("SELECT id FROM drugs WHERE name = ?", (name,)).fetchone() is None:
+        if conn.execute("SELECT id FROM drugs WHERE name = %s", (name,)).fetchone() is None:
             conn.execute(
-                "INSERT INTO drugs (name, strength, instructions) VALUES (?, ?, ?)",
+                "INSERT INTO drugs (name, strength, instructions) VALUES (%s, %s, %s)",
                 (name, strength, instructions),
             )
     for nfc_code, drug_name, days in BOTTLES:
-        drug = conn.execute("SELECT id FROM drugs WHERE name = ?", (drug_name,)).fetchone()
-        expiry = (date.today() + timedelta(days=days)).isoformat()
-        # INSERT OR IGNORE: skip a bottle whose nfc_code is already in the table.
+        drug = conn.execute("SELECT id FROM drugs WHERE name = %s", (drug_name,)).fetchone()
+        expiry = date.today() + timedelta(days=days)
+        # ON CONFLICT DO NOTHING: skip a bottle whose nfc_code is already in the table.
         conn.execute(
-            "INSERT OR IGNORE INTO bottles (nfc_code, drug_id, expiry_date) VALUES (?, ?, ?)",
+            "INSERT INTO bottles (nfc_code, drug_id, expiry_date) VALUES (%s, %s, %s) "
+            "ON CONFLICT (nfc_code) DO NOTHING",
             (nfc_code, drug["id"], expiry),
         )
     conn.commit()

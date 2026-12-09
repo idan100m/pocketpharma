@@ -35,24 +35,37 @@ def test_full_flow_scan_add_take_remove():
     # Scan a bottle that is not in my list yet. The expiry date comes from the bottle.
     scan = client.get("/scan/NFC-002", headers=headers).json()
     assert scan["bottle"]["name"] == "Ibuprofen"
-    assert scan["bottle"]["expiry_date"] == (date.today() + timedelta(days=20)).isoformat()
+    assert (
+        scan["bottle"]["expiry_date"] == (date.today() + timedelta(days=20)).isoformat()
+    )
     assert scan["my_medication_id"] is None
 
     # Add it: only the dose is sent
-    response = client.post("/my-medications", headers=headers,
-                           json={"nfc_code": "NFC-002", "dose": "1 tablet"})
+    response = client.post(
+        "/my-medications",
+        headers=headers,
+        json={"nfc_code": "NFC-002", "dose": "1 tablet"},
+    )
     assert response.status_code == 201
     med_id = response.json()["id"]
 
     # Adding the same bottle again is refused
-    again = client.post("/my-medications", headers=headers, json={"nfc_code": "NFC-002"})
+    again = client.post(
+        "/my-medications", headers=headers, json={"nfc_code": "NFC-002"}
+    )
     assert again.status_code == 400
 
     # Scanning again now says it is in my list
-    assert client.get("/scan/NFC-002", headers=headers).json()["my_medication_id"] == med_id
+    assert (
+        client.get("/scan/NFC-002", headers=headers).json()["my_medication_id"]
+        == med_id
+    )
 
     # "I took it"
-    assert client.post(f"/my-medications/{med_id}/take", headers=headers).status_code == 201
+    assert (
+        client.post(f"/my-medications/{med_id}/take", headers=headers).status_code
+        == 201
+    )
     meds = client.get("/my-medications", headers=headers).json()
     assert meds[0]["last_taken"] is not None
     assert meds[0]["dose"] == "1 tablet"
@@ -62,7 +75,9 @@ def test_full_flow_scan_add_take_remove():
     assert alerts[0]["days_left"] == 20
 
     # Remove it
-    assert client.delete(f"/my-medications/{med_id}", headers=headers).status_code == 200
+    assert (
+        client.delete(f"/my-medications/{med_id}", headers=headers).status_code == 200
+    )
     assert client.get("/my-medications", headers=headers).json() == []
 
     # History, newest first
@@ -72,8 +87,12 @@ def test_full_flow_scan_add_take_remove():
 
 def test_expired_and_far_bottles():
     headers = login_as("f@test.com")
-    client.post("/my-medications", headers=headers, json={"nfc_code": "NFC-004"})  # expired
-    client.post("/my-medications", headers=headers, json={"nfc_code": "NFC-005"})  # far away
+    client.post(
+        "/my-medications", headers=headers, json={"nfc_code": "NFC-004"}
+    )  # expired
+    client.post(
+        "/my-medications", headers=headers, json={"nfc_code": "NFC-005"}
+    )  # far away
     alerts = client.get("/alerts/expiry", headers=headers).json()
     assert len(alerts) == 1
     assert alerts[0]["name"] == "Omeprazole"
@@ -82,12 +101,18 @@ def test_expired_and_far_bottles():
 
 def test_cannot_touch_another_users_medication():
     owner = login_as("c@test.com")
-    med_id = client.post("/my-medications", headers=owner,
-                         json={"nfc_code": "NFC-001"}).json()["id"]
+    med_id = client.post(
+        "/my-medications", headers=owner, json={"nfc_code": "NFC-001"}
+    ).json()["id"]
 
     stranger = login_as("d@test.com")
-    assert client.post(f"/my-medications/{med_id}/take", headers=stranger).status_code == 404
-    assert client.delete(f"/my-medications/{med_id}", headers=stranger).status_code == 404
+    assert (
+        client.post(f"/my-medications/{med_id}/take", headers=stranger).status_code
+        == 404
+    )
+    assert (
+        client.delete(f"/my-medications/{med_id}", headers=stranger).status_code == 404
+    )
 
 
 def test_unknown_tag():
